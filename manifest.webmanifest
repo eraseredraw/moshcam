@@ -1,0 +1,14 @@
+{
+  "name": "MOSHCAM — live datamosh",
+  "short_name": "Moshcam",
+  "description": "Real-time browser datamoshing from your camera using WebCodecs",
+  "start_url": "./",
+  "scope": "./",
+  "display": "fullscreen",
+  "orientation": "any",
+  "background_color": "#08090c",
+  "theme_color": "#08090c",
+  "icons": [
+    { "src": "./icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}

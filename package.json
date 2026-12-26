@@ -1,0 +1,15 @@
+{
+  "name": "moshcam",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Live browser datamoshing from your camera using WebCodecs",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "vite build",
+    "preview": "vite preview --host"
+  },
+  "devDependencies": {
+    "vite": "^6.0.0"
+  }
+}

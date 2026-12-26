@@ -1,0 +1,217 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#08090c" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+    <meta name="apple-mobile-web-app-title" content="Moshcam" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+    <link rel="apple-touch-icon" href="./icon.svg" />
+    <link rel="manifest" href="./manifest.webmanifest" />
+    <meta
+      name="description"
+      content="Moshcam — real-time browser datamoshing from your webcam using WebCodecs and H.264 baseline."
+    />
+    <title>MOSHCAM — live datamosh</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;700&family=Space+Grotesk:wght@400;500;600;700&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div class="app" id="app" data-mode="clean">
+      <!-- Fullscreen datamosh output -->
+      <div class="stage" id="stage">
+        <canvas id="output"></canvas>
+        <video id="ghost" class="stage__ghost" muted playsinline webkit-playsinline></video>
+        <div class="stage__scanlines" id="scanlines"></div>
+        <div class="stage__vignette"></div>
+        <div class="stage__frame" aria-hidden="true">
+          <span></span><span></span><span></span><span></span>
+        </div>
+        <div class="stage__mode" id="modeLabel">CLEAN SIGNAL</div>
+      </div>
+
+      <!-- Top bar -->
+      <header class="topbar">
+        <div class="brand">
+          <span class="brand__pulse" id="statusDot"></span>
+          <span class="brand__name">MOSH<span>CAM</span></span>
+          <span class="badge" id="liveBadge">STANDBY</span>
+        </div>
+
+        <div class="hud" id="hud">
+          <div class="hud__cell"><span>FPS</span><b id="statFps">--</b></div>
+          <div class="hud__cell"><span>FRAMES</span><b id="statFrames">0</b></div>
+          <div class="hud__cell"><span>DROPPED</span><b id="statDropped">0</b></div>
+          <div class="hud__cell"><span>CODEC</span><b id="statCodec">--</b></div>
+          <div class="hud__cell"><span>RES</span><b id="statRes">--</b></div>
+          <div class="hud__meter" id="audioMeter" title="Audio level">
+            <span id="audioMeterFill"></span>
+          </div>
+        </div>
+
+        <div class="topbar__actions">
+          <button class="icon-btn" id="btnReactive" title="Audio-reactive mosh [A]" aria-label="Audio reactive">
+            <span class="icon-slot" data-icon="audio"></span>
+          </button>
+          <button class="icon-btn" id="btnSettings" title="Settings" aria-label="Settings">
+            <span class="icon-slot" data-icon="settings"></span>
+          </button>
+          <button class="icon-btn" id="btnFullscreen" title="Fullscreen [F]" aria-label="Fullscreen">
+            <span class="icon-slot" data-icon="fullscreen"></span>
+          </button>
+        </div>
+      </header>
+
+      <!-- Welcome / unsupported screen -->
+      <section class="intro" id="intro">
+        <div class="intro__card">
+          <div class="intro__eyebrow"><span class="pulse"></span> WEBCODECS · H.264 BASELINE · LOCAL ONLY</div>
+          <h1 class="intro__title">MOSH<span>CAM</span></h1>
+          <p class="intro__sub">
+            Live datamoshing from your camera. Drop keyframes, repeat delta frames,
+            melt motion in real time — straight in the browser, nothing leaves your device.
+          </p>
+          <div class="intro__keys">
+            <span><kbd>S</kbd> stretch</span>
+            <span><kbd>G</kbd> glide</span>
+            <span><kbd>B</kbd> break</span>
+            <span><kbd>C</kbd> clean</span>
+          </div>
+          <button class="cta" id="btnStart">
+            <span class="icon-slot" data-icon="play"></span>
+            <span>ENABLE CAMERA</span>
+          </button>
+          <p class="intro__note" id="introNote">
+            Chrome / Edge 94+ on HTTPS or localhost. Camera permission required.
+          </p>
+        </div>
+      </section>
+
+      <!-- Settings drawer -->
+      <aside class="drawer" id="drawer" aria-hidden="true">
+        <div class="drawer__head">
+          <span><span class="icon-slot" data-icon="settings"></span> SIGNAL CONTROLS</span>
+          <button class="icon-btn icon-btn--sm" id="btnCloseDrawer" aria-label="Close settings">
+            <span class="icon-slot" data-icon="close"></span>
+          </button>
+        </div>
+        <div class="drawer__body">
+          <div class="field">
+            <div class="field__row"><label for="rngStretch">Stretch power</label><output id="outStretch">4×</output></div>
+            <input type="range" id="rngStretch" min="2" max="12" step="1" value="4" />
+            <p class="field__hint">How many times each delta frame is re-decoded.</p>
+          </div>
+
+          <div class="field">
+            <div class="field__row"><label for="selAutoClean">Auto clean</label></div>
+            <select id="selAutoClean">
+              <option value="0">Off — manual recovery only</option>
+              <option value="3">Every 3 seconds</option>
+              <option value="5">Every 5 seconds</option>
+              <option value="10">Every 10 seconds</option>
+              <option value="20">Every 20 seconds</option>
+            </select>
+            <p class="field__hint">Insert a keyframe periodically so the image snaps back.</p>
+          </div>
+
+          <div class="field__grid">
+            <div class="field">
+              <div class="field__row"><label for="selResolution">Resolution</label></div>
+              <select id="selResolution">
+                <option value="480">480p</option>
+                <option value="720" selected>720p</option>
+                <option value="1080">1080p</option>
+              </select>
+            </div>
+            <div class="field">
+              <div class="field__row"><label for="selFps">Frame rate</label></div>
+              <select id="selFps">
+                <option value="24">24 fps</option>
+                <option value="30" selected>30 fps</option>
+                <option value="60">60 fps</option>
+              </select>
+            </div>
+          </div>
+
+          <div class="field">
+            <div class="field__row"><label for="selCamera">Camera</label></div>
+            <select id="selCamera"><option value="">Default camera</option></select>
+          </div>
+
+          <div class="toggles">
+            <label class="toggle"><input type="checkbox" id="chkMirror" checked /><span>Mirror preview</span></label>
+            <label class="toggle"><input type="checkbox" id="chkGhost" checked /><span>Ghost feed on break</span></label>
+            <label class="toggle"><input type="checkbox" id="chkScanlines" checked /><span>Scanline overlay</span></label>
+            <label class="toggle"><input type="checkbox" id="chkLatch" /><span>Latch effects (click to toggle)</span></label>
+          </div>
+
+          <div class="drawer__actions">
+            <button class="btn btn--primary" id="btnRestart">Apply &amp; restart</button>
+            <button class="btn" id="btnStop">Stop camera</button>
+          </div>
+        </div>
+      </aside>
+
+      <!-- Bottom control dock -->
+      <div class="dock-wrap" id="dockWrap" hidden>
+        <div class="dock" id="dock">
+          <button class="fx fx--stretch" data-effect="stretch" title="Hold to stretch motion [S]">
+            <span class="fx__icon icon-slot" data-icon="stretch"></span>
+            <span class="fx__text">STRETCH</span>
+            <kbd>S</kbd>
+          </button>
+          <button class="fx fx--glide" data-effect="glide" title="Hold to freeze & glide [G]">
+            <span class="fx__icon icon-slot" data-icon="glide"></span>
+            <span class="fx__text">GLIDE</span>
+            <kbd>G</kbd>
+          </button>
+          <button class="fx fx--break" data-effect="break" title="Hold to drop keyframes [B]">
+            <span class="fx__icon icon-slot" data-icon="break"></span>
+            <span class="fx__text">BREAK</span>
+            <kbd>B</kbd>
+          </button>
+          <span class="dock__sep"></span>
+          <button class="fx fx--clean" id="btnClean" title="Force a clean keyframe [C]">
+            <span class="fx__icon icon-slot" data-icon="clean"></span>
+            <span class="fx__text">CLEAN</span>
+            <kbd>C</kbd>
+          </button>
+          <span class="dock__sep"></span>
+          <button class="act act--rec" id="btnRecord" title="Record / stop [R]">
+            <span class="icon-slot" data-icon="record"></span>
+            <span id="recLabel">REC</span>
+          </button>
+          <button class="act" id="btnSnap" title="Save PNG frame [P]">
+            <span class="icon-slot" data-icon="snap"></span>
+          </button>
+          <button class="act" id="btnSwap" title="Switch camera">
+            <span class="icon-slot" data-icon="swap"></span>
+          </button>
+        </div>
+        <div class="dock__hint" id="dockHint">HOLD <kbd>S</kbd> <kbd>G</kbd> <kbd>B</kbd> · TAP <kbd>C</kbd> TO RECOVER · <kbd>R</kbd> RECORD</div>
+      </div>
+
+      <!-- Last recorded clip -->
+      <div class="clip" id="clipCard" hidden>
+        <div class="clip__top"><span>LAST CLIP</span><button class="icon-btn icon-btn--sm" id="btnCloseClip" aria-label="Dismiss"><span class="icon-slot" data-icon="close"></span></button></div>
+        <video id="clipPreview" muted loop autoplay playsinline></video>
+        <div class="clip__meta"><b id="clipName">clip</b><span id="clipSize"></span></div>
+        <button class="btn btn--primary clip__dl" id="btnDownloadClip">
+          <span class="icon-slot" data-icon="download"></span> DOWNLOAD
+        </button>
+      </div>
+
+      <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    </div>
+
+    <script type="module" src="./src/main.js"></script>
+  </body>
+</html>
