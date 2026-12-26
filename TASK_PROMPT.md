@@ -1,104 +1,88 @@
-# Промпт задачи: MOSHCAM — live datamosh в браузере (телефон + десктоп, дальше Telegram-приложение)
-
-> Этот файл — полное ТЗ для продолжения работы над проектом. Отдай его исполнителю / агенту вместе с репозиторием.
+# Промпт задачи: MOSHCAM — live datamosh с камеры в браузере
 
 ## 1. Постановка задачи
 
-Пользователь хочет собственный проект **в духе https://supermosh.github.io/live** — живой датамош с камеры прямо в браузере, **но с существенно более красивым, современным оформлением**, чем у оригинала.
+Сделать собственный проект по мотивам **https://supermosh.github.io/live** — живой датамош с камеры прямо в браузере, с современным оформлением, удобным управлением с телефона и десктопа. Репозиторий: `https://github.com/eraseredraw/moshcam` (владелец `eraseredraw`, GitHub Pages).
 
-Дополнительные требования, уточнённые пользователем:
+Точные уточнения пользователя:
+- «мне нужно тот же самый способ» — воспроизвести **механику датамоша оригинала**, а не визуальную имитацию на Canvas 2D.
+- «и вообще из2чи все про датамош» — разобрать механизм до дна.
+- «чтобы с телефона в браузере тоже это работало, а не только с компа» — мобильный браузер обязателен.
+- «потом может приложение на телефон сделаем» — код должен быть пригоден как база для Telegram WebApp / Mini App.
+- «убери упоминание того что это будет работать ткмто тамто, минимальное колво инфы о проекте. излишняя информативность вычурна» — никаких оговорок про совместимость браузеров и лишних пояснений в UI и документации.
 
-1. **Обязательно должен работать с телефона в мобильном браузере**, а не только на десктопе.
-2. **В перспективе — приложение для Telegram** («потом может приложение на телефон сделаем»): текущий веб-код должен быть пригоден как база для WebApp / Mini App или обёртки, не быть жёстко привязанным к десктопу.
-3. Проект должен быть выложен на GitHub пользователя `eraseredraw` (репозиторий `https://github.com/eraseredraw/moshcam`), с понятной структурой и инструкцией запуска.
+## 2. Механика датамоша (эталон — Supermosh Live)
 
-## 2. Что уже реализовано в этом репозитории (база)
+Источник: `https://github.com/supermosh/supermosh.github.io/blob/main/src/v3/Live.tsx` (строки 124–188), `src/v3/core.ts`, `src/scratch/live_webcodecs.ts`.
 
-Стек: **чистый ES-модульный JavaScript + CSS, без runtime-зависимостей**. Работает как статический сайт (GitHub Pages из корня), опционально `npm run dev` через Vite.
+Датамош работает на **сжатых H.264-чанках** (`EncodedVideoChunk`), а не на пикселях:
 
-Файлы:
-- `index.html` — разметка интерфейса: полноэкранная сцена, верхний HUD, экран входа, нижний док, выдвижная панель настроек, карточка последнего клипа, тосты, PWA-метатеги.
-- `styles.css` — тёмная студийная тема (`#08090c`, кислотно-лаймовый `#d4ff3d`, циан `#43e5ff`, маджента `#ff3d81`), шрифты Space Grotesk + JetBrains Mono, стеклянные панели, сканлайны, виньетка, угловые брекеты, адаптив под телефоны и `pointer: coarse`.
-- `src/engine.js` — фабрика `createEngine()`: выбирает `WebCodecsEngine` при наличии WebCodecs, иначе `CanvasDatamoshEngine`; при падении WebCodecs-энкодера в режиме `auto` автоматически переключается на Canvas 2D.
-- `src/webcodecs-engine.js` — `DatamoshEngine` на **WebCodecs**: `getUserMedia` → скрытый `<video>` → отрисовка в canvas (исправляет поворот кадра на мобильных/iOS) → `VideoFrame` → `VideoEncoder` (по умолчанию H.264 Constrained Baseline `avc1.42E01E/F/28`, с авто-фолбэком на VP8/VP9 и понижение разрешения через `VideoEncoder.isConfigSupported`) → `EncodedVideoChunk` → `VideoDecoder` → видимый `<canvas>`.
-  - Механика датамоша (по мотивам Supermosh Live):
-    - `break` [B] — не передавать чанк в декодер (референсный кадр застывает); поверх виден полупрозрачный «ghost feed» сырой камеры;
-    - `stretch` [S] — декодировать один и тот же дельта-чанк N раз (усиление векторов движения, N настраивается 2–12);
-    - `glide` [G] — повторно декодировать последний чанк вместо нового;
-    - `clean` [C] — принудительный `keyFrame: true`, возврат к чистому изображению;
-    - `autoClean` — периодическая вставка ключевого кадра (0/3/5/10/20 сек);
-    - `audioReactive` [A] — уровень микрофона через `AnalyserNode` управляет силой stretch/break;
-    - `mirror`, `ghost`, `scanlines`, `latch` (залипание эффектов по клику вместо удержания).
-  - Счётчики: FPS, всего кадров, отброшенных кадров, кодек, разрешение, уровень аудио.
-- `src/canvas-engine.js` — `CanvasDatamoshEngine`, **универсальный фолбэк** для браузеров без WebCodecs (в первую очередь **Firefox for Android**, где Mozilla не включила WebCodecs; по данным MDN `firefox_android: false`). Работает на `getUserMedia` + Canvas 2D: держит персистентный 16×16-макроблочный референсный кадр и коммит только изменившиеся блоки:
-  - `break` — не коммитить блоки (референс застывает);
-  - `stretch` — коммит с усилением `gain > 1` + сдвиг блоков (пятна/смаз);
-  - `glide` — заморозка + сдвиг референса и накопление дельт в `Float32Array`, выброс при отпускании;
-  - `clean` — полная ключевая копия кадра.
-  - Рабочее внутреннее разрешение 180p/270p/360p (зависит от выбранного), вывод — на основной canvas. Есть `visibilitychange` для экономии батареи.
-- `src/recorder.js` — `ClipRecorder`: запись уже испорченного `<canvas>` через `canvas.captureStream(30)` + опционально дорожка микрофона, `MediaRecorder` (MP4 при поддержке, иначе WebM; каскадный фолбэк MIME → без аудио → без указанного MIME), `mozCaptureStream` для старых Firefox, сохранение PNG-кадра, скачивание файла.
-- `src/icons.js` — встроенный набор SVG-иконок (без внешних пакетов).
-- `src/main.js` — wiring UI: клавиатура (`S/G/B/C/R/P/A/F`), pointer hold/latch, переключение камеры, список устройств, поворот экрана (`orientationchange` → перезапуск), PWA-хинты для сенсорных устройств, создание `AudioContext` внутри user-gesture для iOS Safari.
-- `icon.svg`, `manifest.webmanifest` — иконка и PWA-манифест.
+1. `VideoEncoder` кодирует кадры с камеры в `avc1.42E01F` (Constrained Baseline), `codec, width, height` без битрейта/фрамрейта — параметры кодировщика берутся из `metadata.decoderConfig`.
+2. `VideoDecoder` конфигурируется **только** из `metadata.decoderConfig` первого чанка (`decoder.configure(metadata.decoderConfig); needsKeyFrame = true;`). Пока не удалось получить конфиг — `delta`-чанки отбрасываются, на `key` бросается ошибка.
+3. Каждый исходящий чанк проходит маршрутизацию:
+   - `needsKeyFrame && chunk.type !== "key"` → пропустить; иначе `needsKeyFrame = false`.
+   - **BREAK** (`isBreaking`): чанк не передаётся декодеру. Декодер сохраняет предыдущий референсный кадр, и следующий delta-чанк достраивает изображение поверх устаревшего кадра.
+   - **GLIDE** (`isGliding && lastChunk`): вместо нового чанка декодеру повторно отдаётся `lastChunk` → движение замирает/плавно тянется.
+   - `lastChunk = chunk`.
+   - **STRETCH** (`isStretching`): тот же чанк декодируется `stretchFactor = 4` раза подряд → накопление ошибок предсказания, «плавление» изображения.
+   - Обычный режим: `decoder.decode(chunk)`.
+4. **CLEAN**: принудительный `keyFrame: true` в энкодере + `needsKeyFrame = true` → изображение мгновенно восстанавливается.
+5. Отрисовка: декодированный `VideoFrame` рисуется в canvas; `timestamp: performance.now() * 1000`.
 
-## 3. Ключевые технические ограничения и факты (не изобретать заново)
+Суть: изображение портится **внутри H.264-декодера** из-за повторов и потерь delta-чанков, а не фильтрами поверх картинки.
 
-- **Camera / mic API требует HTTPS или localhost.** На телефоне открыть по `http://<ip>` нельзя. Для мобильного теста: GitHub Pages (HTTPS), локальный туннель (ngrok / cloudflared) или HTTPS-сервер с самоподписанным сертификатом (но браузер может ругаться). Это главная причина «не работает на телефоне» — проверять в первую очередь.
-- **WebCodecs**: Chrome/Edge 94+, Android Chrome, Safari iOS 16.4+, Firefox desktop 130+, Samsung Internet; **Firefox for Android — НЕТ** (`firefox_android: false` в MDN browser-compat-data). Поэтому в `src/engine.js` стоит фабрика `createEngine()`: WebCodecs при наличии, иначе Canvas 2D. В настройках есть ручной выбор движка (`Auto` / `WebCodecs` / `Canvas 2D`), в HUD — бейдж активного движка. Всегда проверять `VideoEncoder.isConfigSupported` и иметь фолбэк кода и разрешения.
-- **iOS Safari нюансы**: `playsInline` + `webkit-playsinline` + `muted` на скрытом `<video>`; `AudioContext` создаётся/резюмируется строго из user gesture; `canvas.captureStream` и `MediaRecorder` доступны не везде — нужна graceful-degradation.
-- **Поворот камеры на мобильных**: `new VideoFrame(video)` может вернуть сырой повёрнутый буфер (например, iOS отдаёт landscape coded dims при portrait UI). Решение уже заложено: сначала `drawImage(video)` в обычный canvas, затем `new VideoFrame(copyCanvas)`.
-- **Никаких загрузок на сервер**: вся обработка локально в браузере. Это важное свойство проекта, его нельзя ломать при добавлении Telegram-интеграции без явного согласия пользователя.
-- **Оригинальный репозиторий для справки**: `https://github.com/supermosh/supermosh.github.io`, ключевой файл `src/v3/Live.tsx` (лицензия GPL-3.0). Наш код написан с нуля, но механика эффектов родственная — при публикации стоит указать атрибуцию/вдохновение.
+## 3. Реализация в репозитории
 
-## 4. Что нужно сделать дальше (приоритеты)
+### Общее ядро — `src/datamosh-core.js`
+`createDatamoshCore({ configureDecoder, decode, getEffects, onEvent })` — точная маршрутизация из `Live.tsx`, общая для обоих движков: `configure`, `onChunk`, `clean`, `setStretchFactor`, `needsKeyFrame`. Дополнительно: аудиореактивность (громкость > 0.58 → break, > 0.2 → усиление stretch), авто-очистка, статистика эффектов.
 
-### P0 — мобильная проверка и доводка
-1. Протестировать на реальном Android Chrome, **Firefox for Android (устройство пользователя: OnePlus 10 Pro)** и iOS Safari через HTTPS (GitHub Pages уже подходит после пуша).
-2. Проверить: старт камеры, portrait/landscape, переключение фронт/тыл, удержание кнопок эффектов пальцем (мультитач: одновременно stretch + break), запись и скачивание клипа, PNG-снапшот, аудио-реактивный режим.
-3. При необходимости добавить:
-   - экранную клавишу «latch / залипание» прямо в доке (сейчас только в настройках);
-   - индикатор/памятку про HTTPS при открытии по локальному IP;
-   - более крупные touch-зоны и виброотклик (`navigator.vibrate`) на мобильных.
-4. Убедиться, что на iOS Safari при отсутствии H.264-энкодера корректно работает VP8-фолбэк, а на Firefox for Android — Canvas 2D-движок.
+### Движок 1 — `src/webcodecs-engine.js`
+Прямой порт `Live.tsx`: `VideoEncoder`/`VideoDecoder`, `avc1.42E01F`, `metadata.decoderConfig`, `keyFrame: firstFrame || isKeyframing`, `VideoFrame(camCopyCanvas, { timestamp: performance.now() * 1000 })`, `encoder.encodeQueueSize`/`decoder.decodeQueueSize` как backpressure.
 
-### P1 — визуальная полировка и фичи
-- Добавить пресеты эффектов (например «MELT», «TEAR», «DRIFT», «STROBE»), комбинирующие stretch/glide/break/autoClean.
-- Добавить «Auto mosh» по таймеру/биту (BPM) для VJ-использования.
-- Показывать превью сырого кадра (PiP) с переключателем.
-- Сохранение настроек в `localStorage`.
-- Экспорт в MP4 на всех браузерах (сейчас MP4 только где поддерживается `MediaRecorder`; при необходимости — `mediabunny`/`mp4-muxer` для гарантированного MP4).
-- Анимации переходов, звуковые/визуальные отклики при срабатывании эффектов, кастомные темы.
+### Движок 2 — `src/wasm-h264-engine.js`
+Тот же чанковый H.264-метод без WebCodecs, на WebAssembly:
+- Энкодер: `src/vendor/h264.wasm` (minih264, CC0). Экспорты `memory, _initialize, open(w,h,gop), rows(), picture(channels), encode(key,frame_bytes,speed,qp_min,qp_max), data()`. Принимает PNG-подобные строки с filter byte `0` и RGBA (`picture(4)`), выдаёт Annex-B NAL: `[7,8,5]` на key, `[1]` на delta.
+- Декодер: `src/vendor/broadway-mosh.wasm` (патченный Broadway h264bsd, BSD) — пропатчен синтез свежего `frame_num` на каждый декодируемый чанк в `h264bsd_slice_header.c` + согласование проверки границы единицы доступа в `h264bsd_storage.c`, `-O1 -fno-strict-aliasing -DDISABLE_OUTPUT_REORDERING`. Благодаря этому **повтор одного и того же delta-чанка выдаёт новый кадр с дрейфом**, как WebCodecs.
+- Бинарники грузятся через `fetch(new URL("./vendor/*.wasm", import.meta.url))` — работает и на static-сервере, и в Vite build.
+- Размеры кодирования кратны 16 (макроблоки H.264), короткая сторона 192/272/368 для 480/720/1080, максимум 640, `gop=1000`, буфер потока 2 MB. YUV→RGBA с mirrors в `putImageData`.
+- Производительность (x86 Node, encode+decode): 320×180 ~90 fps, 480×270 ~81 fps, 640×360 ~49 fps.
 
-### P2 — Telegram-направление (отложено, уточнить форму у пользователя)
-Возможные варианты, нужно выбрать вместе с пользователем:
-- **Telegram Mini App (WebApp)** на этом же фронтенде: `telegram-web-app.js`, кнопка «Share / Send clip» через `Telegram.WebApp.sendData` или `Bot API` (требуется бот-бэкенд и HTTPS-домен). В Mini App камера работает через `getUserMedia` только в поддерживаемых клиентах — проверить ограничения Telegram WebView на iOS/Android.
-- **Telegram-бот**, принимающий готовые записанные клипы и возвращающий обработанный датамош (серверный FFmpeg / WebCodecs в headless Chrome). Внимание: это меняет архитектуру (появляется сервер и загрузка видео), поэтому делать только после явного подтверждения.
-- **PWA / нативная обёртка (Capacitor / TWA)** для установки на телефон как отдельное приложение.
+### Выбор движка — `src/engine.js`
+`WEBCODECS_SUPPORTED` → WebCodecs, иначе WASM. Оба движка реализуют один API `DatamoshEngine`: `start`, `setEffect`, `setStretchFactor`, `setAutoClean`, `setMirror`, `setAudioAnalyser`, `setAudioReactive`, `clean`, `stop`, `stream`, `mode`.
 
-## 5. Критерии приёмки текущего этапа
+### UI — `index.html`, `styles.css`, `src/main.js`, `src/icons.js`, `src/recorder.js`
+- Тёмная неоновая тема, адаптивная раскладка: видео на весь экран, нижний док с кнопками эффектов (удобно большим пальцем), выдвижная панель настроек, живой превью- ghost камеры поверх мosh-вывода, scanlines, HUD-статистика (fps, encoded, dropped, decoded, codec, эффект), аудиореактивность, запись WebM и PNG-снимок, Hotkeys `S/G/B/C/R/P/A/F`, лэтч эффектов для тачскрина, переключение камеры/зеркала, fullscreen.
+- `src/recorder.js`: `MediaRecorder` с `canvas.captureStream(30)` + скачивание клипа/PNG.
 
-- [ ] Интерфейс выглядит современно и аккуратно: тёмная студия, акцентные цвета, читаемый HUD, удобный док, нет «сырого» вида.
-- [ ] Работает на десктопе (Chrome/Edge/Firefox) и на телефоне (Android Chrome, **Firefox for Android**, iOS Safari) по HTTPS.
-- [ ] Все 4 эффекта (`stretch`, `glide`, `break`, `clean`) реально меняют изображение в реальном времени, а не являются декорацией.
-- [ ] Есть запись результата со скачиванием и PNG-снапшот.
-- [ ] Нет внешних runtime-зависимостей; проект поднимается как статический сайт из корня репозитория.
-- [ ] Код в UTF-8, комментарии и сообщения об ошибках на английском, README с инструкцией запуска.
-- [ ] Репозиторий опубликован на GitHub `eraseredraw/moshcam`, включён GitHub Pages.
+## 4. Ограничения и дерево файлов
 
-## 6. Как запускать
-
-```bash
-cd moshcam
-python3 -m http.server 8080
-# открыть http://localhost:8080  (localhost разрешён для камеры)
-# для телефона: опубликовать на GitHub Pages или поднять HTTPS-туннель
+```
+index.html              UI
+styles.css              тема
+src/datamosh-core.js    точная маршрутизация чанков
+src/webcodecs-engine.js движок WebCodecs
+src/wasm-h264-engine.js движок WASM H.264
+src/vendor/h264.wasm    minih264 (CC0)
+src/vendor/broadway-mosh.wasm  Broadway h264bsd (BSD, пропатчен)
+src/vendor/LICENSE.broadway.txt
+src/engine.js           выбор движка
+src/main.js             состояние UI и ввод
+src/recorder.js         запись + PNG
+src/icons.js            inline SVG
+package.json, vite.config.js, manifest.webmanifest, icon.svg
+README.md, TASK_PROMPT.md
 ```
 
-Либо с Vite (если установлен): `npm install && npm run dev -- --host`.
+Никаких runtime-зависимостей; Vite опционален для dev/build. Камера требует HTTPS или localhost.
 
-## 7. Источники
+## 5. Проверка
 
-- Оригинал: https://supermosh.github.io/live
-- Код оригинала: https://github.com/supermosh/supermosh.github.io/blob/main/src/v3/Live.tsx
-- WebCodecs API: https://developer.mozilla.org/en-US/docs/Web/API/WebCodecs_API
-- Похожие реализации для вдохновения: `datamoshlive` (geikha), `Glitch_Cam` (MostafaFarjam)
+- `node --check src/*.js` — синтаксис всех модулей.
+- `npm run build` — сборка Vite (включая копирование `src/vendor/*.wasm`).
+- `node /tmp/opencode/codecs/test-wasm2.js <wasm>` и `test-long.js` — повтор delta-чанков даёт новые кадры с дрейфом; 200+ кадров без рассинхрона.
+- `node /tmp/opencode/codecs/bench.js` — fps энкод+декод.
+- Живой URL: `https://eraseredraw.github.io/moshcam/`.
+
+## 6. Атрибуция
+
+Механика и идея: [Supermosh](https://github.com/supermosh/supermosh.github.io) (GPL-3.0, Nino Filiu). Энкодер `minih264` (CC0). Декодер `Broadway` (BSD 3-clause, лицензия в `src/vendor/LICENSE.broadway.txt`).

@@ -1,19 +1,8 @@
-// Real-time H.264 / VP8 datamosh engine built on WebCodecs.
-//
-// The trick: encode the camera with an intra-only-start baseline stream,
-// then manipulate which EncodedVideoChunks reach the VideoDecoder.
-// Dropping chunks leaves the decoder's reference frame frozen ("break"),
-// repeating the same delta chunk compounds its motion vectors ("stretch"),
-// and re-decoding an older chunk freezes the picture while motion accumulates
-// ("glide"). A forced key frame snaps everything back to clean ("clean").
+// WebCodecs H.264 datamosh engine — exact chunk routing of Supermosh Live.
 
-const CODEC_PRIORITY = [
-  "avc1.42E01E", // H.264 Constrained Baseline L3.0 (480p)
-  "avc1.42E01F", // H.264 Constrained Baseline L3.1 (720p)
-  "avc1.42E028", // H.264 Constrained Baseline L4.0 (1080p)
-  "vp8",         // Fallback: Chrome/Linux/Android where H.264 encoder is absent
-  "vp09.00.10.08",
-];
+import { createDatamoshCore } from "./datamosh-core.js";
+
+const CODEC = "avc1.42E01F"; // constrained baseline H.264
 
 export const SUPPORTED =
   typeof window !== "undefined" &&
@@ -21,35 +10,6 @@ export const SUPPORTED =
   typeof VideoDecoder !== "undefined" &&
   typeof VideoFrame !== "undefined" &&
   !!navigator.mediaDevices?.getUserMedia;
-
-async function negotiateConfig(width, height, fps, resolution) {
-  // Prefer baseline H.264 for the strongest datamosh, then step down codec
-  // and resolution until the browser accepts an encoder config.
-  const baseline = resolution >= 1080 ? "avc1.42E028" : resolution >= 720 ? "avc1.42E01F" : "avc1.42E01E";
-  const codecs = [baseline, ...CODEC_PRIORITY.filter((c) => c !== baseline)];
-  const sizes = [
-    [width, height],
-    [Math.round((width * 0.75) / 2) * 2, Math.round((height * 0.75) / 2) * 2],
-    [Math.round((width * 0.5) / 2) * 2, Math.round((height * 0.5) / 2) * 2],
-  ];
-  const bitrateBase = resolution >= 1080 ? 6_000_000 : resolution >= 720 ? 3_500_000 : 2_000_000;
-
-  for (const [w, h] of sizes) {
-    if (w < 160 || h < 120) continue;
-    const bitrate = Math.round((bitrateBase * w * h) / (width * height));
-    for (const codec of codecs) {
-      for (const latencyMode of ["realtime", undefined]) {
-        const config = { codec, width: w, height: h, framerate: fps, bitrate };
-        if (latencyMode) config.latencyMode = latencyMode;
-        try {
-          const result = await VideoEncoder.isConfigSupported(config);
-          if (result.supported) return result.config || config;
-        } catch {}
-      }
-    }
-  }
-  return null;
-}
 
 export class DatamoshEngine {
   mode = "webcodecs";
@@ -61,7 +21,6 @@ export class DatamoshEngine {
     this.onError = onError || console.error;
     this.onStatus = onStatus || (() => {});
 
-    // Hidden camera source. playsInline + muted are required for iOS Safari.
     this.video = document.createElement("video");
     this.video.muted = true;
     this.video.playsInline = true;
@@ -72,22 +31,20 @@ export class DatamoshEngine {
     this.stream = null;
     this.encoder = null;
     this.decoder = null;
+    this.core = null;
     this.raf = 0;
     this.running = false;
-    this.lastFrameTs = 0;
-    this.lastEncodeAt = 0;
 
-    // Effect state (held / latched combined in main.js)
     this.effects = { stretch: false, glide: false, break: false };
     this.stretchFactor = 4;
     this.mirror = true;
-    this.autoClean = 0; // seconds, 0 = off
+    this.autoClean = 0;
     this.lastCleanAt = 0;
+    this.forceKey = true;
     this.audioReactive = false;
     this.analyser = null;
     this.audioBuf = null;
     this.audioLevel = 0;
-    this.needsKeyFrame = true;
 
     this.stats = {
       fps: 0,
@@ -97,8 +54,7 @@ export class DatamoshEngine {
       activeEffect: "clean",
       width: 0,
       height: 0,
-      codec: "",
-      bitrate: 0,
+      codec: CODEC,
     };
     this._fpsWindow = 0;
     this._fpsFrames = 0;
@@ -111,9 +67,6 @@ export class DatamoshEngine {
     fps = 30,
     mirror = true,
   } = {}) {
-    if (typeof VideoEncoder === "undefined" || typeof VideoDecoder === "undefined") {
-      throw new Error("WebCodecs is not available in this browser — select Auto or Canvas 2D in Settings.");
-    }
     if (this.running) await this.stop();
     this.onStatus("requesting");
 
@@ -124,7 +77,6 @@ export class DatamoshEngine {
     videoConstraints.height = { ideal: resolution >= 1080 ? 1080 : 720 };
     videoConstraints.frameRate = { ideal: fps, max: 60 };
 
-    // Audio is optional: powers the reactive meter & recording.
     try {
       this.stream = await navigator.mediaDevices.getUserMedia({
         video: videoConstraints,
@@ -158,34 +110,31 @@ export class DatamoshEngine {
       height = Math.round((width / aspect) / 2) * 2;
     }
 
-    const encoderConfig = await negotiateConfig(width, height, fps, resolution);
-    if (!encoderConfig) {
-      throw new Error("No supported WebCodecs encoder found for this camera");
+    const support = await VideoEncoder.isConfigSupported({
+      codec: CODEC,
+      width,
+      height,
+    });
+    if (!support.supported) {
+      throw new Error("WEBCODECS_CONFIG_UNSUPPORTED");
     }
-    width = encoderConfig.width;
-    height = encoderConfig.height;
 
     this.canvas.width = width;
     this.canvas.height = height;
     this.ctx.imageSmoothingEnabled = true;
     this.ctx.imageSmoothingQuality = "high";
     this.mirror = mirror;
+    this.forceKey = true;
 
-    // Drawing the camera into a regular canvas first bakes in the browser's
-    // display orientation (fixes rotated coded buffers on mobile / iOS).
-    const copyCanvas = document.createElement("canvas");
-    copyCanvas.width = width;
-    copyCanvas.height = height;
-    const copyCtx = copyCanvas.getContext("2d", { alpha: false });
+    // Drawing the camera into a canvas first bakes in display orientation.
+    // new VideoFrame(video) can return raw un-rotated coded dims on mobile.
+    const camCopyCanvas = document.createElement("canvas");
+    camCopyCanvas.width = width;
+    camCopyCanvas.height = height;
+    const camCopyCtx = camCopyCanvas.getContext("2d", { alpha: false });
 
-    let decoderConfigured = false;
-    let needsKeyFrame = true;
-    let lastChunk = null;
-    this.needsKeyFrame = true;
     this.running = true;
     this.lastCleanAt = performance.now();
-    this.lastFrameTs = 0;
-    this.lastEncodeAt = 0;
     this.stats = {
       fps: 0,
       encoded: 0,
@@ -194,8 +143,7 @@ export class DatamoshEngine {
       activeEffect: "clean",
       width,
       height,
-      codec: encoderConfig.codec,
-      bitrate: encoderConfig.bitrate || 0,
+      codec: CODEC,
     };
     this._fpsWindow = performance.now();
     this._fpsFrames = 0;
@@ -216,84 +164,63 @@ export class DatamoshEngine {
     });
     this.decoder = decoder;
 
-    const encoder = new VideoEncoder({
-      error: (err) => this.onError(err),
-      output: (chunk, metadata) => {
-        if (!decoderConfigured) {
-          const cfg = metadata?.decoderConfig || {
-            codec: encoderConfig.codec,
-            width,
-            height,
-          };
-          try {
-            decoder.configure(cfg);
-            decoderConfigured = true;
-            needsKeyFrame = true;
-            this.needsKeyFrame = true;
-          } catch (err) {
-            this.onError(err);
-            return;
-          }
-        }
-        if (needsKeyFrame) {
-          if (chunk.type !== "key") return;
-          needsKeyFrame = false;
-          this.needsKeyFrame = false;
-        }
-
-        if (this.effects.break || (this.audioReactive && this.audioLevel > 0.58)) {
-          // Drop the chunk. Decoder keeps its previous reference frame.
+    this.core = createDatamoshCore({
+      configureDecoder: (config) => decoder.configure(config),
+      decode: (chunk) => {
+        if (decoder.decodeQueueSize < 12) decoder.decode(chunk);
+      },
+      getEffects: () => ({
+        ...this.effects,
+        audioReactive: this.audioReactive,
+        audioLevel: this.audioLevel,
+      }),
+      onEvent: (kind, _chunk, factor) => {
+        if (kind === "break") {
           this.stats.dropped++;
           this.stats.activeEffect = "break";
-          return;
-        }
-        if (this.effects.glide && lastChunk) {
-          // Replay the last chunk instead of the new one.
+          this.stats.multiplier = 1;
+        } else if (kind === "glide") {
           this.stats.activeEffect = "glide";
-          if (decoder.decodeQueueSize < 12) decoder.decode(lastChunk);
-          return;
+          this.stats.multiplier = 1;
+        } else if (kind === "stretch") {
+          this.stats.activeEffect = "stretch";
+          this.stats.multiplier = factor;
+        } else if (kind === "decoded") {
+          this.stats.activeEffect = factor > 1 ? "stretch" : "clean";
+          this.stats.multiplier = factor;
         }
-
-        let factor = this.effects.stretch ? this.stretchFactor : 1;
-        if (this.audioReactive && this.audioLevel > 0.2) {
-          factor = Math.max(factor, Math.round(2 + this.audioLevel * 20));
-        }
-        if (decoder.decodeQueueSize < 12) {
-          for (let i = 0; i < factor; i++) decoder.decode(chunk);
-        }
-
-        lastChunk = chunk;
-        this.stats.activeEffect = factor > 1 ? "stretch" : "clean";
-        this.stats.multiplier = factor;
       },
     });
-    this.encoder = encoder;
-    encoder.configure(encoderConfig);
+    this.core.setStretchFactor(this.stretchFactor);
 
-    const frameInterval = 1000 / fps;
+    const encoder = new VideoEncoder({
+      error: (err) => this.onError(err),
+      output: (chunk, metadata) => this.core.onChunk(chunk, metadata),
+    });
+    this.encoder = encoder;
+    encoder.configure({ codec: CODEC, width, height });
+
     const loop = () => {
       if (!this.running) return;
       this.raf = requestAnimationFrame(loop);
 
       const now = performance.now();
-      if (now - this.lastEncodeAt < frameInterval) return;
       if (encoder.encodeQueueSize > 4) return;
       if (decoder.decodeQueueSize > 16) return;
 
-      this.lastEncodeAt = now;
       this._sampleAudio();
 
-      let forceKey = false;
+      let forceKey = this.forceKey || this.core.needsKeyFrame;
+      this.forceKey = false;
       if (this.autoClean > 0 && now - this.lastCleanAt >= this.autoClean * 1000) {
         forceKey = true;
         this.lastCleanAt = now;
       }
-      if (this.needsKeyFrame) forceKey = true;
 
-      copyCtx.drawImage(this.video, 0, 0, width, height);
-      const ts = Math.max(Math.round(now * 1000), this.lastFrameTs + 1);
-      this.lastFrameTs = ts;
-      const frame = new VideoFrame(copyCanvas, { timestamp: ts });
+      camCopyCtx.drawImage(this.video, 0, 0, width, height);
+      const frame = new VideoFrame(camCopyCanvas, {
+        timestamp: now * 1000,
+      });
       encoder.encode(frame, { keyFrame: forceKey });
       frame.close();
       this.stats.encoded++;
@@ -311,7 +238,7 @@ export class DatamoshEngine {
 
     this.onStatus("active");
     loop();
-    return { width, height, codec: encoderConfig.codec, stream: this.stream };
+    return { width, height, codec: CODEC, stream: this.stream };
   }
 
   _sampleAudio() {
@@ -338,6 +265,7 @@ export class DatamoshEngine {
 
   setStretchFactor(n) {
     this.stretchFactor = Math.max(1, Math.min(16, Math.round(n)));
+    this.core?.setStretchFactor(this.stretchFactor);
   }
 
   setAutoClean(seconds) {
@@ -359,7 +287,8 @@ export class DatamoshEngine {
   }
 
   clean() {
-    this.needsKeyFrame = true;
+    this.forceKey = true;
+    this.core?.clean();
     this.lastCleanAt = performance.now();
     this.onStatus("clean");
   }
@@ -376,6 +305,7 @@ export class DatamoshEngine {
     }
     this.encoder = null;
     this.decoder = null;
+    this.core = null;
     if (this.stream) {
       for (const track of this.stream.getTracks()) track.stop();
       this.stream = null;

@@ -1,8 +1,7 @@
-// Engine selection: true WebCodecs datamosh where available, universal
-// Canvas 2D macroblock engine everywhere else (Firefox for Android, etc.).
+// Both engines manipulate compressed H.264 chunks with the same routing logic.
 
 import { DatamoshEngine as WebCodecsEngine } from "./webcodecs-engine.js";
-import { CanvasDatamoshEngine } from "./canvas-engine.js";
+import { WasmH264Engine } from "./wasm-h264-engine.js";
 
 export const WEBCODECS_SUPPORTED =
   typeof window !== "undefined" &&
@@ -14,11 +13,11 @@ export const SUPPORTED =
   typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
 
 export function createEngine(options, preferredMode = "auto") {
-  if (preferredMode === "canvas") return new CanvasDatamoshEngine(options);
+  if (preferredMode === "wasm") return new WasmH264Engine(options);
   if (preferredMode === "webcodecs") return new WebCodecsEngine(options);
   return WEBCODECS_SUPPORTED
     ? new WebCodecsEngine(options)
-    : new CanvasDatamoshEngine(options);
+    : new WasmH264Engine(options);
 }
 
-export { WebCodecsEngine, CanvasDatamoshEngine };
+export { WebCodecsEngine, WasmH264Engine };

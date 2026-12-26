@@ -13,7 +13,7 @@
     <link rel="manifest" href="./manifest.webmanifest" />
     <meta
       name="description"
-      content="Moshcam — real-time browser datamoshing from your webcam using WebCodecs or Canvas 2D."
+      content="Moshcam — live datamosh from your camera."
     />
     <title>MOSHCAM — live datamosh</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -71,14 +71,13 @@
         </div>
       </header>
 
-      <!-- Welcome / unsupported screen -->
+      <!-- Welcome screen -->
       <section class="intro" id="intro">
         <div class="intro__card">
-          <div class="intro__eyebrow"><span class="pulse"></span> WEBCODECS / CANVAS 2D · LOCAL ONLY</div>
+          <div class="intro__eyebrow"><span class="pulse"></span> H.264 · LIVE MOSH</div>
           <h1 class="intro__title">MOSH<span>CAM</span></h1>
           <p class="intro__sub">
-            Live datamoshing from your camera. Drop keyframes, repeat delta frames,
-            melt motion in real time — straight in the browser, nothing leaves your device.
+            Drop keyframes, repeat delta frames, melt motion in real time.
           </p>
           <div class="intro__keys">
             <span><kbd>S</kbd> stretch</span>
@@ -90,9 +89,7 @@
             <span class="icon-slot" data-icon="play"></span>
             <span>ENABLE CAMERA</span>
           </button>
-          <p class="intro__note" id="introNote">
-            Works on Chrome, Safari, Samsung Internet and Firefox for Android over HTTPS.
-          </p>
+          <p class="intro__note" id="introNote"></p>
         </div>
       </section>
 
@@ -108,29 +105,17 @@
           <div class="field">
             <div class="field__row"><label for="rngStretch">Stretch power</label><output id="outStretch">4×</output></div>
             <input type="range" id="rngStretch" min="2" max="12" step="1" value="4" />
-            <p class="field__hint">How many times each delta frame is re-decoded.</p>
           </div>
 
           <div class="field">
             <div class="field__row"><label for="selAutoClean">Auto clean</label></div>
             <select id="selAutoClean">
-              <option value="0">Off — manual recovery only</option>
+              <option value="0">Off</option>
               <option value="3">Every 3 seconds</option>
               <option value="5">Every 5 seconds</option>
               <option value="10">Every 10 seconds</option>
               <option value="20">Every 20 seconds</option>
             </select>
-            <p class="field__hint">Insert a keyframe periodically so the image snaps back.</p>
-          </div>
-
-          <div class="field">
-            <div class="field__row"><label for="selEngine">Mosh engine</label></div>
-            <select id="selEngine">
-              <option value="auto" selected>Auto (best available)</option>
-              <option value="webcodecs">WebCodecs (H.264 / VP8)</option>
-              <option value="canvas">Canvas 2D (universal)</option>
-            </select>
-            <p class="field__hint">Canvas 2D works everywhere, including Firefox for Android where WebCodecs is missing.</p>
           </div>
 
           <div class="field__grid">

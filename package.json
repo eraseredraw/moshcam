@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "private": true,
   "type": "module",
-  "description": "Live browser datamoshing from your camera using WebCodecs",
+  "description": "Live datamosh from your camera",
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",

@@ -32,7 +32,7 @@ function setIcon(slot, name, size = 18) {
 const recorder = new ClipRecorder(canvas);
 let engine = null;
 
-function buildEngine(preferredMode = $("selEngine").value) {
+function buildEngine(preferredMode = "auto") {
   return createEngine(
     {
       canvas,
@@ -66,19 +66,7 @@ function renderStats(s) {
   $("statFps").textContent = s.fps || "--";
   $("statFrames").textContent = s.encoded;
   $("statDropped").textContent = s.dropped;
-  $("statCodec").textContent = s.codec
-    ? s.codec === "CANVAS 2D"
-      ? "CANVAS 2D"
-      : s.codec.startsWith("vp8")
-        ? "VP8"
-        : s.codec.startsWith("vp09")
-          ? "VP9"
-          : s.codec.includes("42E028")
-            ? "H264 L4.0"
-            : s.codec.includes("42E01F")
-              ? "H264 L3.1"
-              : "H264 L3.0"
-    : "--";
+  $("statCodec").textContent = s.codec || "--";
   $("statRes").textContent = s.width ? `${s.width}×${s.height}` : "--";
   $("audioMeterFill").style.transform = `scaleX(${Math.min(1, (s.audioLevel || 0) * 1.3)})`;
 }
@@ -224,28 +212,22 @@ async function startCamera() {
   // Stop recording first — its audio track belongs to the camera stream.
   if (recorder.active) await stopRecording();
 
-  const preferred = $("selEngine").value;
-  const launch = async (mode) => {
-    engine = buildEngine(mode);
-    await engine.start({
+  try {
+    engine = buildEngine();
+    const opts = {
       resolution: Number($("selResolution").value),
       fps: Number($("selFps").value),
       facingMode: state.facingMode,
       deviceId: $("selCamera").value || null,
       mirror: $("chkMirror").checked,
-    });
-  };
-
-  try {
+    };
     try {
-      await launch(preferred);
+      await engine.start(opts);
     } catch (err) {
-      // WebCodecs missing or encoder failed on this device → auto fallback.
-      // Do not retry camera permission / hardware errors.
-      const cameraErr = ["NotAllowedError", "NotFoundError", "NotReadableError", "OverconstrainedError"].includes(err?.name);
-      if (preferred === "auto" && engine.mode === "webcodecs" && !cameraErr) {
-        toast("Codec engine unavailable — switching to Canvas 2D");
-        await launch("canvas");
+      if (err?.message === "WEBCODECS_CONFIG_UNSUPPORTED") {
+        await engine.stop();
+        engine = buildEngine("wasm");
+        await engine.start(opts);
       } else {
         throw err;
       }
@@ -261,16 +243,11 @@ async function startCamera() {
     $("liveBadge").textContent = "LIVE";
     $("liveBadge").classList.add("is-live");
     $("statusDot").classList.add("is-live");
-    $("engineBadge").textContent = engine.mode === "webcodecs" ? "WEBCODECS" : "CANVAS 2D";
-    $("engineBadge").classList.toggle("is-fallback", engine.mode !== "webcodecs");
+    $("engineBadge").textContent = engine.mode === "webcodecs" ? "WEBCODECS" : "WASM";
     await listCameras();
-    toast(
-      engine.mode === "webcodecs"
-        ? "Camera live · hold S / G / B to mosh"
-        : "Camera live · Canvas 2D engine · hold S / G / B",
-    );
+    toast("Camera live · hold S / G / B to mosh");
   } catch (err) {
-    $("introNote").textContent = err?.message || "Could not access camera.";
+    $("introNote").textContent = err?.message || "Camera unavailable.";
     $("introNote").classList.add("is-error");
     showError(err);
   } finally {
@@ -295,8 +272,7 @@ async function stopCamera() {
   $("liveBadge").textContent = "STANDBY";
   $("liveBadge").classList.remove("is-live");
   $("statusDot").classList.remove("is-live");
-  $("engineBadge").textContent = engine?.mode === "webcodecs" ? "WEBCODECS" : "CANVAS 2D";
-  $("engineBadge").classList.toggle("is-fallback", engine?.mode !== "webcodecs");
+  $("engineBadge").textContent = engine?.mode === "webcodecs" ? "WEBCODECS" : "WASM";
   renderStats({ fps: 0, encoded: 0, dropped: 0, audioLevel: 0 });
 }
 
@@ -412,17 +388,9 @@ $("btnCloseClip").addEventListener("click", () => {
 });
 
 $("rngStretch").addEventListener("input", applySettings);
-for (const id of ["selAutoClean", "selResolution", "selFps", "selCamera", "selEngine", "chkMirror", "chkGhost", "chkScanlines"]) {
+for (const id of ["selAutoClean", "selResolution", "selFps", "selCamera", "chkMirror", "chkGhost", "chkScanlines"]) {
   $(id).addEventListener("change", applySettings);
 }
-$("selEngine").addEventListener("change", () => {
-  if (!state.running) {
-    engine = buildEngine();
-    applySettings();
-    $("engineBadge").textContent = engine.mode === "webcodecs" ? "WEBCODECS" : "CANVAS 2D";
-    $("engineBadge").classList.toggle("is-fallback", engine.mode !== "webcodecs");
-  }
-});
 $("chkLatch").addEventListener("change", () => {
   state.latched.clear();
   document.querySelectorAll(".fx").forEach((b) => b.classList.remove("is-latched"));
@@ -500,8 +468,7 @@ addEventListener("pointerdown", () => {
 
 // ---------- Capability check ----------
 const isTouch = matchMedia("(pointer: coarse)").matches;
-$("engineBadge").textContent = engine.mode === "webcodecs" ? "WEBCODECS" : "CANVAS 2D";
-$("engineBadge").classList.toggle("is-fallback", engine.mode !== "webcodecs");
+$("engineBadge").textContent = engine.mode === "webcodecs" ? "WEBCODECS" : "WASM";
 
 // Low-end phones default to 480p for smoother frame rates.
 if (
@@ -519,14 +486,6 @@ const secure =
   location.hostname === "127.0.0.1";
 if (!SUPPORTED || !secure) {
   $("btnStart").disabled = true;
-  $("introNote").textContent = !secure
-    ? "Camera access requires HTTPS or localhost. Run locally or publish to GitHub Pages."
-    : "This browser has no camera API (getUserMedia). Try Chrome, Safari or Firefox.";
+  $("introNote").textContent = "Camera unavailable.";
   $("introNote").classList.add("is-error");
-} else if (engine.mode === "canvas") {
-  $("introNote").textContent =
-    "Compatibility engine (Canvas 2D) — works on Firefox for Android too. Camera and mic stay on your device.";
-} else if (isTouch) {
-  $("introNote").textContent =
-    "Mobile Chrome / Safari / Samsung Internet over HTTPS. Camera and mic stay on your device.";
 }

@@ -200,11 +200,6 @@ button { cursor: pointer; }
   border-color: rgba(67, 229, 255, 0.35);
   background: rgba(67, 229, 255, 0.06);
 }
-.badge--engine.is-fallback {
-  color: var(--pink);
-  border-color: rgba(255, 61, 129, 0.4);
-  background: rgba(255, 61, 129, 0.08);
-}
 
 .hud {
   display: flex;
@@ -402,6 +397,7 @@ kbd {
   font: 400 10px/1.5 var(--mono);
   color: var(--muted);
 }
+.intro__note:empty { display: none; }
 .intro__note.is-error { color: var(--pink); }
 
 /* ---------- Dock ---------- */
