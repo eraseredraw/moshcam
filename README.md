@@ -8,7 +8,9 @@ Inspired by [Supermosh Live](https://supermosh.github.io/live).
 
 ## Features
 
-- **Real-time H.264 / VP8 datamosh** — encode camera frames, then drop or repeat compressed chunks before decoding.
+- **Two engines, automatic selection**:
+  - `WebCodecs` — true compressed-chunk datamosh (H.264 Constrained Baseline / VP8 / VP9) on Chrome, Edge, Samsung Internet, Safari 16.4+, Firefox desktop.
+  - `Canvas 2D` — universal macroblock reference-frame engine for browsers without WebCodecs, **including Firefox for Android**. Same four effects, same UI, same recording. Can be forced in Settings → *Mosh engine*.
 - **4 effects**:
   - `Stretch` [S] — decode the same delta frame multiple times, amplifying motion vectors
   - `Glide` [G] — replay the previous chunk, freezing the picture while motion builds up
@@ -23,13 +25,19 @@ Inspired by [Supermosh Live](https://supermosh.github.io/live).
 ## How it works
 
 ```
+WebCodecs path:
 getUserMedia → <video> → canvas (fixes mobile rotation)
     → VideoFrame → VideoEncoder (baseline H.264 / VP8)
     → EncodedVideoChunk ──[drop / repeat / replay]──► VideoDecoder
     → <canvas> (visible output)
+
+Canvas 2D path (Firefox for Android, etc.):
+getUserMedia → <video> → small working canvas
+    → macroblock diff against persistent reference frame
+    → [freeze / gain > 1 / shear + delta accumulation] → <canvas>
 ```
 
-Datamoshing exploits inter-frame compression: a delta (P) frame only stores *changes* relative to the previous decoded frame. Dropping or repeating those chunks makes the decoder accumulate motion on a stale reference — classic pixel melt and smear.
+Datamoshing exploits inter-frame compression: a delta (P) frame only stores *changes* relative to the previous decoded frame. Dropping or repeating those chunks makes the decoder accumulate motion on a stale reference — classic pixel melt and smear. The Canvas 2D engine reproduces the same visual language by committing only changed 16×16 macroblocks to a persistent reference buffer (with overshoot gain for stretch, frozen/sheared reference for glide, and no commits for break).
 
 ## Run
 
@@ -53,9 +61,14 @@ npm run dev -- --host
 
 | Browser | Notes |
 | --- | --- |
-| Chrome / Edge 94+ | Full support (H.264 or VP8) |
-| Android Chrome | Full support |
-| Safari iOS 16.4+ | WebCodecs required; VP8 fallback when H.264 encoder is unavailable |
+| Chrome / Edge 94+ | WebCodecs (H.264 or VP8) |
+| Android Chrome | WebCodecs |
+| Samsung Internet 17+ | WebCodecs |
+| Safari iOS 16.4+ | WebCodecs; VP8 fallback when H.264 encoder unavailable |
+| Firefox desktop 130+ | WebCodecs |
+| Firefox for Android | Canvas 2D compatibility engine (Mozilla has not shipped WebCodecs on Android) |
+
+If WebCodecs is present but no encoder config works on a device, the app automatically falls back to the Canvas 2D engine.
 
 ## Controls
 
@@ -77,7 +90,9 @@ On touch screens, **hold** the on-screen buttons. Enable **Latch effects** in se
 ```
 index.html          UI markup
 styles.css          theme, layout, responsive rules
-src/engine.js       WebCodecs datamosh pipeline
+src/engine.js       engine factory (auto WebCodecs / Canvas 2D)
+src/webcodecs-engine.js  WebCodecs chunk-level datamosh pipeline
+src/canvas-engine.js     universal Canvas 2D macroblock fallback
 src/recorder.js     MediaRecorder + PNG snapshot
 src/icons.js        inline SVG icons
 src/main.js         UI state, input, settings

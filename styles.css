@@ -195,6 +195,16 @@ button { cursor: pointer; }
   border-color: rgba(212, 255, 61, 0.45);
   background: rgba(212, 255, 61, 0.08);
 }
+.badge--engine {
+  color: var(--cyan);
+  border-color: rgba(67, 229, 255, 0.35);
+  background: rgba(67, 229, 255, 0.06);
+}
+.badge--engine.is-fallback {
+  color: var(--pink);
+  border-color: rgba(255, 61, 129, 0.4);
+  background: rgba(255, 61, 129, 0.08);
+}
 
 .hud {
   display: flex;
@@ -720,6 +730,11 @@ input[type="range"]::-moz-range-thumb {
 }
 
 @media (max-width: 700px) {
+  .topbar { gap: 8px; padding: 12px 12px; }
+  .brand { gap: 6px; }
+  .badge { padding: 4px 6px; font-size: 8px; }
+  .topbar__actions { gap: 6px; }
+  .icon-btn { width: 34px; height: 34px; }
   .hud { display: none; }
   .brand__name { font-size: 17px; }
   .intro__card { padding: 30px 22px 26px; }
@@ -734,6 +749,10 @@ input[type="range"]::-moz-range-thumb {
   .stage__frame span:nth-child(4) { bottom: 150px; }
   .stage__mode { bottom: 156px; left: 18px; }
   .clip { right: 12px; bottom: 160px; width: 190px; }
+}
+
+@media (max-width: 420px) {
+  .badge--engine { display: none; }
 }
 
 @media (pointer: coarse) {

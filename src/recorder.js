@@ -41,16 +41,17 @@ export class ClipRecorder {
       throw new Error("MediaRecorder is not supported in this browser");
     }
     this.chunks = [];
-    return this._begin(capture.call(this.canvas, 30), audioTrack, mime);
+    const makeVideo = () => capture.call(this.canvas, 30);
+    return this._begin(makeVideo(), audioTrack, mime, makeVideo);
   }
 
-  _begin(videoStream, audioTrack, mime) {
+  _begin(videoStream, audioTrack, mime, makeVideo) {
     const tracks = [...videoStream.getVideoTracks()];
     if (audioTrack && audioTrack.readyState === "live") {
       tracks.push(audioTrack);
     }
     const stream = new MediaStream(tracks);
-    const options = mime ? { mimeType: mime, videoBitsPerSecond: 6_000_000 } : {};
+    const options = mime ? { mimeType: mime, videoBitsPerSecond: 3_000_000 } : {};
 
     let recorder;
     try {
@@ -58,7 +59,7 @@ export class ClipRecorder {
     } catch (err) {
       videoStream.getTracks().forEach((t) => t.stop());
       // Some mobile browsers reject mixed canvas+mic streams or a specific MIME.
-      if (audioTrack) return this._begin(videoStream.clone(), null, "");
+      if (audioTrack) return this._begin(makeVideo(), audioTrack, "", makeVideo);
       throw err;
     }
 
@@ -98,7 +99,7 @@ export class ClipRecorder {
       recorder.start(250);
     } catch (err) {
       videoStream.getTracks().forEach((t) => t.stop());
-      if (audioTrack) return this._begin(this.canvas.captureStream(30), null, "");
+      if (audioTrack) return this._begin(makeVideo(), null, "", makeVideo);
       throw err;
     }
     return mime || recorder.mimeType || "default";
