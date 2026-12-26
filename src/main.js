@@ -1,4 +1,4 @@
-import { createEngine, SUPPORTED } from "./engine.js";
+import { createMoshEngine, hasCamera } from "./engine.js";
 import { ClipRecorder, downloadBlob, stamp } from "./recorder.js";
 import { icon } from "./icons.js";
 
@@ -33,7 +33,7 @@ const recorder = new ClipRecorder(canvas);
 let engine = null;
 
 function buildEngine(preferredMode = "auto") {
-  return createEngine(
+  return createMoshEngine(
     {
       canvas,
       onStats: renderStats,
@@ -88,7 +88,7 @@ function syncEffects() {
   app.dataset.mode = mode;
   const labels = {
     clean: "CLEAN SIGNAL",
-    stretch: `STRETCH ×${engine.stretchFactor}`,
+    stretch: `STRETCH ×${engine.gain}`,
     glide: "GLIDE · FROZEN DELTA",
     break: "BREAK · KEYFRAME DROPPED",
   };
@@ -127,7 +127,7 @@ function ensureAudioContext() {
   if (!AudioCtx) return;
   try {
     state.audioContext = new AudioCtx();
-    // Created inside the user gesture so iOS Safari allows audio analysis.
+    // Created inside the user gesture to unlock audio analysis.
     state.audioContext.resume?.().catch(() => {});
   } catch {}
 }
@@ -273,7 +273,7 @@ async function stopCamera() {
   $("liveBadge").classList.remove("is-live");
   $("statusDot").classList.remove("is-live");
   $("engineBadge").textContent = engine?.mode === "webcodecs" ? "WEBCODECS" : "WASM";
-  renderStats({ fps: 0, encoded: 0, dropped: 0, audioLevel: 0 });
+  renderStats({ fps: 0, encoded: 0, dropped: 0, audioLevel: 0, width: 0, height: 0 });
 }
 
 async function toggleRecord() {
@@ -484,7 +484,7 @@ const secure =
   location.protocol === "https:" ||
   location.hostname === "localhost" ||
   location.hostname === "127.0.0.1";
-if (!SUPPORTED || !secure) {
+if (!hasCamera || !secure) {
   $("btnStart").disabled = true;
   $("introNote").textContent = "Camera unavailable.";
   $("introNote").classList.add("is-error");

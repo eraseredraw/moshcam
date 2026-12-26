@@ -1,88 +1,87 @@
-# Промпт задачи: MOSHCAM — live datamosh с камеры в браузере
+# Промпт задачи: MOSHCAM — живой датамош с камеры в браузере
 
-## 1. Постановка задачи
+## 1. Задача
 
-Сделать собственный проект по мотивам **https://supermosh.github.io/live** — живой датамош с камеры прямо в браузере, с современным оформлением, удобным управлением с телефона и десктопа. Репозиторий: `https://github.com/eraseredraw/moshcam` (владелец `eraseredraw`, GitHub Pages).
+Сделать собственный проект в духе https://supermosh.github.io/live — живой датамош с камеры в браузере, но с современным оформлением и удобным управлением с телефона. Репозиторий: `https://github.com/eraseredraw/moshcam` (владелец `eraseredraw`, GitHub Pages).
 
-Точные уточнения пользователя:
-- «мне нужно тот же самый способ» — воспроизвести **механику датамоша оригинала**, а не визуальную имитацию на Canvas 2D.
-- «и вообще из2чи все про датамош» — разобрать механизм до дна.
-- «чтобы с телефона в браузере тоже это работало, а не только с компа» — мобильный браузер обязателен.
-- «потом может приложение на телефон сделаем» — код должен быть пригоден как база для Telegram WebApp / Mini App.
-- «убери упоминание того что это будет работать ткмто тамто, минимальное колво инфы о проекте. излишняя информативность вычурна» — никаких оговорок про совместимость браузеров и лишних пояснений в UI и документации.
+Уточнения пользователя:
+- нужен **тот же способ** получения датамоша, что в оригинале: работа со сжатыми H.264-кадрами, а не визуальная имитация на Canvas 2D;
+- разобрать механику датамоша до дна;
+- обязательная работа с телефона в браузере;
+- в перспективе — приложение для Telegram (база для WebApp / Mini App);
+- минимум информации о проекте в UI и документации, никаких оговорок про совместимость браузеров, лишняя информативность вычурна.
 
-## 2. Механика датамоша (эталон — Supermosh Live)
+## 2. Механика
 
-Источник: `https://github.com/supermosh/supermosh.github.io/blob/main/src/v3/Live.tsx` (строки 124–188), `src/v3/core.ts`, `src/scratch/live_webcodecs.ts`.
+Датамош возникает **внутри H.264-декодера**. Энкодер выдаёт сжатые кадры (ключевые `key` и разностные `delta`), а маршрутизатор решает, что именно передать декодеру:
 
-Датамош работает на **сжатых H.264-чанках** (`EncodedVideoChunk`), а не на пикселях:
+- **Clean** — принудительный ключевой кадр сбрасывает состояние декодера, изображение восстанавливается.
+- **Break** — очередной кадр не передаётся декодеру. Следующий delta-кадр достраивает картинку поверх устаревшего референса.
+- **Glide** — вместо нового кадра декодеру повторно отдаётся предыдущий. Движение замирает и тянется.
+- **Stretch** — один и тот же кадр декодируется несколько раз подряд (базовый коэффициент 4), ошибки предсказания накапливаются, движение «плавится».
+- **Аудиореактивность** — громкость микрофона управляет теми же параметрами: пик → break, ниже порога → усиление повторов.
 
-1. `VideoEncoder` кодирует кадры с камеры в `avc1.42E01F` (Constrained Baseline), `codec, width, height` без битрейта/фрамрейта — параметры кодировщика берутся из `metadata.decoderConfig`.
-2. `VideoDecoder` конфигурируется **только** из `metadata.decoderConfig` первого чанка (`decoder.configure(metadata.decoderConfig); needsKeyFrame = true;`). Пока не удалось получить конфиг — `delta`-чанки отбрасываются, на `key` бросается ошибка.
-3. Каждый исходящий чанк проходит маршрутизацию:
-   - `needsKeyFrame && chunk.type !== "key"` → пропустить; иначе `needsKeyFrame = false`.
-   - **BREAK** (`isBreaking`): чанк не передаётся декодеру. Декодер сохраняет предыдущий референсный кадр, и следующий delta-чанк достраивает изображение поверх устаревшего кадра.
-   - **GLIDE** (`isGliding && lastChunk`): вместо нового чанка декодеру повторно отдаётся `lastChunk` → движение замирает/плавно тянется.
-   - `lastChunk = chunk`.
-   - **STRETCH** (`isStretching`): тот же чанк декодируется `stretchFactor = 4` раза подряд → накопление ошибок предсказания, «плавление» изображения.
-   - Обычный режим: `decoder.decode(chunk)`.
-4. **CLEAN**: принудительный `keyFrame: true` в энкодере + `needsKeyFrame = true` → изображение мгновенно восстанавливается.
-5. Отрисовка: декодированный `VideoFrame` рисуется в canvas; `timestamp: performance.now() * 1000`.
+Ключевой момент: до получения конфигурации декодера `delta`-кадры отбрасываются, после сброса (`clean`) декодер ждёт ближайший `key`. Никаких пиксельных фильтров поверх картинки.
 
-Суть: изображение портится **внутри H.264-декодера** из-за повторов и потерь delta-чанков, а не фильтрами поверх картинки.
+## 3. Архитектура
 
-## 3. Реализация в репозитории
+### `src/chunk-router.js`
+Общий для обоих бэкендов конечный автомат `ChunkRouter`: `arm(config)`, `ingest(chunk, metadata)`, `resync()`, `setGain(n)`, флаги `awaitingKey` / `gain`. Решает судьбу каждого сжатого кадра и сообщает бэкенду о событии (`arm`, `tear`, `hold`, `amplify`, `emit`) для статистики.
 
-### Общее ядро — `src/datamosh-core.js`
-`createDatamoshCore({ configureDecoder, decode, getEffects, onEvent })` — точная маршрутизация из `Live.tsx`, общая для обоих движков: `configure`, `onChunk`, `clean`, `setStretchFactor`, `needsKeyFrame`. Дополнительно: аудиореактивность (громкость > 0.58 → break, > 0.2 → усиление stretch), авто-очистка, статистика эффектов.
+### `src/media.js`
+Общие помощники: `openCamera` (getUserMedia с мягким откатом на видео без аудио), `startVideoElement`, `fitCaptureSize` (чётные размеры для WebCodecs), `fitBlockSize` (кратные 16 для макроблоков H.264, короткая сторона 192/272/368, максимум 640), `makeSurface`, `AudioSensor` (RMS с сглаживанием).
 
-### Движок 1 — `src/webcodecs-engine.js`
-Прямой порт `Live.tsx`: `VideoEncoder`/`VideoDecoder`, `avc1.42E01F`, `metadata.decoderConfig`, `keyFrame: firstFrame || isKeyframing`, `VideoFrame(camCopyCanvas, { timestamp: performance.now() * 1000 })`, `encoder.encodeQueueSize`/`decoder.decodeQueueSize` как backpressure.
+### `src/webcodecs-engine.js`
+Прямой конвейер `VideoEncoder` → `ChunkRouter` → `VideoDecoder`: профиль `avc1.42E01F`, конфиг энкодера `{ codec, width, height }`, декодер конфигурируется из `metadata.decoderConfig`, кадр камеры сначала рисуется в полотно для правильной ориентации на телефоне, `VideoFrame(..., { timestamp: performance.now() * 1000 })`, backpressure через `encodeQueueSize` / `decodeQueueSize`. Отрисовка декодированного кадра с зеркалом.
 
-### Движок 2 — `src/wasm-h264-engine.js`
-Тот же чанковый H.264-метод без WebCodecs, на WebAssembly:
-- Энкодер: `src/vendor/h264.wasm` (minih264, CC0). Экспорты `memory, _initialize, open(w,h,gop), rows(), picture(channels), encode(key,frame_bytes,speed,qp_min,qp_max), data()`. Принимает PNG-подобные строки с filter byte `0` и RGBA (`picture(4)`), выдаёт Annex-B NAL: `[7,8,5]` на key, `[1]` на delta.
-- Декодер: `src/vendor/broadway-mosh.wasm` (патченный Broadway h264bsd, BSD) — пропатчен синтез свежего `frame_num` на каждый декодируемый чанк в `h264bsd_slice_header.c` + согласование проверки границы единицы доступа в `h264bsd_storage.c`, `-O1 -fno-strict-aliasing -DDISABLE_OUTPUT_REORDERING`. Благодаря этому **повтор одного и того же delta-чанка выдаёт новый кадр с дрейфом**, как WebCodecs.
-- Бинарники грузятся через `fetch(new URL("./vendor/*.wasm", import.meta.url))` — работает и на static-сервере, и в Vite build.
-- Размеры кодирования кратны 16 (макроблоки H.264), короткая сторона 192/272/368 для 480/720/1080, максимум 640, `gop=1000`, буфер потока 2 MB. YUV→RGBA с mirrors в `putImageData`.
-- Производительность (x86 Node, encode+decode): 320×180 ~90 fps, 480×270 ~81 fps, 640×360 ~49 fps.
+### `src/wasm-h264-engine.js` + `src/mosh-worker.js`
+Тот же конвейер без WebCodecs, целиком в модульном Web Worker:
+- Энкодер `src/vendor/h264.wasm` (`minih264`, CC0): `open(w,h,gop)`, `rows()`, `picture(4)` (RGBA со строками PNG, filter byte `0`), `encode(key, frame_bytes, speed, qp_min, qp_max)`, `data()`. На ключевом кадре отдаёт SPS/PPS/IDR, на остальных — delta.
+- Декодер `src/vendor/broadway-mosh.wasm` (`Broadway` h264bsd, BSD): в `h264bsd_slice_header.c` синтезируется свежий `frame_num` на каждый декодируемый чанк, в `h264bsd_storage.c` согласована проверка границы единицы доступа; сборка с `-O1 -fno-strict-aliasing -DDISABLE_OUTPUT_REORDERING`. Благодаря этому повтор одного и того же delta-чанка выдаёт новый кадр с дрейфом, а не отбрасывается декодером.
+- Буфер потока 2 MB, `gop = 1000`, `frameBytes ≈ 0.08 · w · h`.
+- Воркер получает RGBA-буфер камеры по transfer, кодирует, прогоняет через `ChunkRouter`, декодирует, переводит YUV→RGBA (с зеркалом) и возвращает готовый RGBA-буфер по transfer. Буферы пере循环利用 по схеме ping-pong через сообщение `recycle`.
+- Главный поток делает только `drawImage` камеры, `getImageData`, `putImageData` и не блокируется кодеком.
+- Воркер общается короткими сообщениями: `boot` / `ready`, `frame` / `frame|tick`, `resync`, `recycle`, `dispose`. Сигнал `awaitingKey` позволяет главному потоку вовремя выставлять ключевой кадр после `clean`.
 
-### Выбор движка — `src/engine.js`
-`WEBCODECS_SUPPORTED` → WebCodecs, иначе WASM. Оба движка реализуют один API `DatamoshEngine`: `start`, `setEffect`, `setStretchFactor`, `setAutoClean`, `setMirror`, `setAudioAnalyser`, `setAudioReactive`, `clean`, `stop`, `stream`, `mode`.
+### `src/engine.js`
+`createMoshEngine(options, preferred)` выбирает WebCodecs, иначе WASM. Если WebCodecs не поддерживает конфиг, `main.js` тихо пересоздаёт движок с `"wasm"`.
 
-### UI — `index.html`, `styles.css`, `src/main.js`, `src/icons.js`, `src/recorder.js`
-- Тёмная неоновая тема, адаптивная раскладка: видео на весь экран, нижний док с кнопками эффектов (удобно большим пальцем), выдвижная панель настроек, живой превью- ghost камеры поверх мosh-вывода, scanlines, HUD-статистика (fps, encoded, dropped, decoded, codec, эффект), аудиореактивность, запись WebM и PNG-снимок, Hotkeys `S/G/B/C/R/P/A/F`, лэтч эффектов для тачскрина, переключение камеры/зеркала, fullscreen.
-- `src/recorder.js`: `MediaRecorder` с `canvas.captureStream(30)` + скачивание клипа/PNG.
+### Интерфейс
+`index.html`, `styles.css`, `src/main.js`, `src/icons.js`, `src/recorder.js`: тёмная неоновая тема, полноэкранный вывод, нижний док с эффектами под палец, выдвижная панель настроек, превью-призрак камеры, scanlines, HUD (fps, кадры, дропы, кодек, разрешение), аудиореактивность, запись клипа (`MP4`/`WebM`) и PNG-снимок, hotkeys `S/G/B/C/R/P/A/F`, лэтч эффектов для тачскрина, смена камеры, зеркало, fullscreen.
 
-## 4. Ограничения и дерево файлов
+## 4. Дерево проекта
 
 ```
-index.html              UI
-styles.css              тема
-src/datamosh-core.js    точная маршрутизация чанков
-src/webcodecs-engine.js движок WebCodecs
-src/wasm-h264-engine.js движок WASM H.264
-src/vendor/h264.wasm    minih264 (CC0)
-src/vendor/broadway-mosh.wasm  Broadway h264bsd (BSD, пропатчен)
+index.html, styles.css   интерфейс
+manifest.webmanifest, icon.svg
+src/main.js              состояние UI и ввод
+src/engine.js            выбор бэкенда
+src/media.js             камера, геометрия, аудио
+src/chunk-router.js      маршрутизация сжатых кадров
+src/webcodecs-engine.js  бэкенд WebCodecs
+src/wasm-h264-engine.js  бэкенд WASM (главный поток)
+src/mosh-worker.js       воркер с кодеками
+src/vendor/h264.wasm     minih264 (CC0)
+src/vendor/broadway-mosh.wasm  Broadway (BSD, патч под повторы)
 src/vendor/LICENSE.broadway.txt
-src/engine.js           выбор движка
-src/main.js             состояние UI и ввод
-src/recorder.js         запись + PNG
-src/icons.js            inline SVG
-package.json, vite.config.js, manifest.webmanifest, icon.svg
+src/recorder.js          запись + PNG
+src/icons.js             inline SVG
+package.json, vite.config.js
 README.md, TASK_PROMPT.md
 ```
 
-Никаких runtime-зависимостей; Vite опционален для dev/build. Камера требует HTTPS или localhost.
+Без runtime-зависимостей; Vite опционален для dev/build. Камера требует HTTPS или localhost.
 
 ## 5. Проверка
 
-- `node --check src/*.js` — синтаксис всех модулей.
-- `npm run build` — сборка Vite (включая копирование `src/vendor/*.wasm`).
-- `node /tmp/opencode/codecs/test-wasm2.js <wasm>` и `test-long.js` — повтор delta-чанков даёт новые кадры с дрейфом; 200+ кадров без рассинхрона.
-- `node /tmp/opencode/codecs/bench.js` — fps энкод+декод.
+- `node --check src/*.js` — синтаксис.
+- `npm run build` — сборка Vite, оба `.wasm` попадают в `dist/assets`.
+- Тест повторов: последовательность обычных кадров → многократный повтор одного delta-чанка → новые кадры с дрейфом → продолжение обычного потока.
+- Тест маршрутизатора: key → delta → stretch ×4 → glide → break → clean → key.
+- Бенч энкод+декод: 320×180 ~90 fps, 480×270 ~81 fps, 640×360 ~49 fps (x86 Node).
 - Живой URL: `https://eraseredraw.github.io/moshcam/`.
 
 ## 6. Атрибуция
 
-Механика и идея: [Supermosh](https://github.com/supermosh/supermosh.github.io) (GPL-3.0, Nino Filiu). Энкодер `minih264` (CC0). Декодер `Broadway` (BSD 3-clause, лицензия в `src/vendor/LICENSE.broadway.txt`).
+Идея механики: [Supermosh](https://github.com/supermosh/supermosh.github.io) (GPL-3.0, Nino Filiu).
+Энкодер `minih264` (CC0). Декодер `Broadway` (BSD 3-clause, лицензия в `src/vendor/LICENSE.broadway.txt`).

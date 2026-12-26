@@ -1,23 +1,21 @@
-// Both engines manipulate compressed H.264 chunks with the same routing logic.
+// Picks the H.264 backend for the current environment.
 
-import { DatamoshEngine as WebCodecsEngine } from "./webcodecs-engine.js";
-import { WasmH264Engine } from "./wasm-h264-engine.js";
+import { WebCodecsEngine } from "./webcodecs-engine.js";
+import { WasmEngine } from "./wasm-h264-engine.js";
 
-export const WEBCODECS_SUPPORTED =
+export const hasWebCodecs =
   typeof window !== "undefined" &&
   typeof VideoEncoder !== "undefined" &&
   typeof VideoDecoder !== "undefined" &&
   typeof VideoFrame !== "undefined";
 
-export const SUPPORTED =
+export const hasCamera =
   typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
 
-export function createEngine(options, preferredMode = "auto") {
-  if (preferredMode === "wasm") return new WasmH264Engine(options);
-  if (preferredMode === "webcodecs") return new WebCodecsEngine(options);
-  return WEBCODECS_SUPPORTED
-    ? new WebCodecsEngine(options)
-    : new WasmH264Engine(options);
+export function createMoshEngine(options, preferred = "auto") {
+  if (preferred === "wasm") return new WasmEngine(options);
+  if (preferred === "webcodecs") return new WebCodecsEngine(options);
+  return hasWebCodecs ? new WebCodecsEngine(options) : new WasmEngine(options);
 }
 
-export { WebCodecsEngine, WasmH264Engine };
+export { WebCodecsEngine, WasmEngine };
